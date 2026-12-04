@@ -1,4 +1,4 @@
-"""Sensores: um por medidor/fase, um por estado e o tipo de UPS."""
+"""Sensores: um por medidor/fase, os estados que não são liga/desliga e o tipo de UPS."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .api import Meter
+from .api import Meter, slugify
 from .coordinator import PowerViewConfigEntry, PowerViewCoordinator
 from .entity import PowerViewEntity
 
@@ -26,6 +26,19 @@ _DEVICE_CLASS_BY_UNIT = {
     "W": SensorDeviceClass.POWER,
     "VA": SensorDeviceClass.APPARENT_POWER,
 }
+
+# Medidores vistos num equipamento real (nome sem acento -> chave de tradução).
+# Os demais aparecem com o nome que o equipamento informa.
+_METER_TRANSLATIONS = {
+    "tensao_de_entrada": "input_voltage",
+    "tensao_de_saida": "output_voltage",
+    "nivel_da_bateria": "battery_level",
+    "potencia_de_saida": "output_load",
+    "temperatura": "temperature",
+    "frequencia_de_saida": "output_frequency",
+    "tipo": "topology",
+}
+_DIAGNOSTIC_METERS = frozenset({"tipo"})
 
 
 def _is_number(value: Any) -> bool:
@@ -60,8 +73,9 @@ async def async_setup_entry(
             if f"medidor_{key}" not in known:
                 known.add(f"medidor_{key}")
                 entities.append(PowerViewMeterSensor(coordinator, key))
-        for key in data.states:
-            if f"estado_{key}" not in known:
+        for key, state in data.states.items():
+            # Estados liga/desliga ficam na plataforma binary_sensor.
+            if f"estado_{key}" not in known and not isinstance(state.value, bool):
                 known.add(f"estado_{key}")
                 entities.append(PowerViewStateSensor(coordinator, key))
         if data.ups_type is not None and "tipo_ups" not in known:
@@ -82,8 +96,14 @@ class PowerViewMeterSensor(PowerViewEntity, SensorEntity):
         super().__init__(coordinator)
         self._key = key
         meter = coordinator.data.meters[key]
+        slug = slugify(meter.name)
         self._attr_unique_id = f"{coordinator.unique_prefix}_medidor_{key}"
-        self._attr_name = _meter_name(meter)
+        if meter.phase_count == 1 and meter.phase_name is None and slug in _METER_TRANSLATIONS:
+            self._attr_translation_key = _METER_TRANSLATIONS[slug]
+        else:
+            self._attr_name = _meter_name(meter)
+        if slug in _DIAGNOSTIC_METERS:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
         # Medidor numérico ganha unidade e estatísticas; texto fica como veio.
         self._numeric = _is_number(meter.value) or (meter.value is None and meter.unit is not None)
         if self._numeric:
@@ -106,9 +126,22 @@ class PowerViewMeterSensor(PowerViewEntity, SensorEntity):
             return meter.value if _is_number(meter.value) else None
         return _as_text(meter.value)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Mínimo e máximo que o próprio equipamento registra, quando informa."""
+        meter = self.coordinator.data.meters.get(self._key)
+        if meter is None or not self._numeric:
+            return None
+        attributes = {
+            name: value
+            for name, value in (("min", meter.minimum), ("max", meter.maximum))
+            if _is_number(value)
+        }
+        return attributes or None
+
 
 class PowerViewStateSensor(PowerViewEntity, SensorEntity):
-    """Um estado do equipamento, com o valor original."""
+    """Um estado que não é liga/desliga, com o valor original."""
 
     def __init__(self, coordinator: PowerViewCoordinator, key: str) -> None:
         """Usa o nome que o equipamento informa."""
@@ -130,9 +163,10 @@ class PowerViewStateSensor(PowerViewEntity, SensorEntity):
 
 
 class PowerViewUpsTypeSensor(PowerViewEntity, SensorEntity):
-    """O campo ``tipoUPS`` da resposta."""
+    """O campo ``tipoUPS`` da resposta (um código interno do equipamento)."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "ups_type"
 
     def __init__(self, coordinator: PowerViewCoordinator) -> None:

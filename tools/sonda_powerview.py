@@ -287,6 +287,8 @@ def print_meters(body: Any) -> None:
                 continue
             phases = unwrap(meter.get("fases"))
             values = []
+            if isinstance(phases, dict):
+                phases = [phases]
             for phase in phases if isinstance(phases, list) else []:
                 phase = unwrap(phase)
                 values.append(phase.get("valor") if isinstance(phase, dict) else phase)

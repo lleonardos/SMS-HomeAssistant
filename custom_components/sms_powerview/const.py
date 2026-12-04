@@ -7,7 +7,7 @@ from typing import Final
 from homeassistant.const import Platform
 
 DOMAIN: Final = "sms_powerview"
-PLATFORMS: Final = [Platform.SENSOR]
+PLATFORMS: Final = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 # Chaves guardadas na entrada de configuração (além de url, username e password).
 CONF_DEVICE_ID: Final = "iddevice"

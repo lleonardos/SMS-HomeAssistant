@@ -6,24 +6,33 @@ mesma API local que o aplicativo *SMS PowerView Mobile* usa
 nuvem do fabricante.
 
 > **Estado: experimental.** O protocolo foi levantado a partir do aplicativo e
-> conferido num SMS Premium 1800 (módulo "UPS Wi‑Fi") até onde é possível sem
-> credenciais. O login e o formato das medições ainda precisam ser confirmados num
-> equipamento real — veja [Sonda](#sonda). Projeto independente, sem vínculo com a
+> confirmado num SMS Premium 1800 (módulo "UPS Wi‑Fi"): login, leitura e todos os
+> sensores abaixo. Outros modelos podem informar medidores diferentes — a
+> [sonda](#sonda) mostra o que o seu responde. Projeto independente, sem vínculo com a
 > SMS ou a Legrand.
 
 ## O que ela cria
 
-Um dispositivo por nobreak, com:
+Um dispositivo por nobreak. Num SMS Premium 1800:
 
-- um sensor por medidor e por fase (tensão de entrada e saída, carga, bateria,
-  frequência, temperatura… o que o seu modelo informar), com unidade e classe quando a
-  unidade é conhecida;
-- um sensor por estado informado pelo equipamento, com o valor original;
-- um sensor de diagnóstico com o tipo de UPS.
+| Entidade | Tipo | Observação |
+| --- | --- | --- |
+| Tensão de entrada, Tensão de saída | sensor (V) | com mínimo e máximo como atributos |
+| Nível da bateria | sensor (%) | classe bateria |
+| Potência de saída | sensor (%) | carga na saída |
+| Temperatura | sensor (°C) | |
+| Frequência de saída | sensor (Hz) | |
+| Tipo | sensor de diagnóstico | por exemplo "UPS Line Interative" |
+| Rede elétrica | sensor binário | ligado = há energia da rede |
+| Carga da bateria | sensor binário | ligado = carregando |
+| Potência elevada | sensor binário | ligado = sobrecarga |
+| Nobreak, Teste, Boost, Bypass | sensor binário | valor que o equipamento informa |
+| Alerta 24h, Módulo Wi‑Fi, LED RGB | sensor binário de diagnóstico | |
 
 Os sensores são criados a partir do que o nobreak responde, então a lista varia por
-modelo. A integração **só lê**: usa `login/` e `medidores/` e nunca chama as rotas de
-comando do aplicativo (teste de bateria, desligamento etc.).
+modelo: medidores e estados que a integração não conhece aparecem com o nome que o
+equipamento informa. A integração **só lê**: usa `login/` e `medidores/` e nunca chama
+as rotas de comando do aplicativo (teste de bateria, desligamento etc.).
 
 ## Instalação
 

@@ -1,0 +1,121 @@
+{
+  "responseStatus": "S001",
+  "tipoUPS": "m",
+  "medidores": [
+    {
+      "nome": "Tensao de Entrada",
+      "fases": {
+        "valor": "123.4",
+        "max": "123.7",
+        "min": "117.6"
+      },
+      "tipo": "m",
+      "unidade": "VAC"
+    },
+    {
+      "nome": "Tensao de Saida",
+      "fases": {
+        "valor": "0.0",
+        "max": "0.0",
+        "min": "0.0"
+      },
+      "tipo": "m",
+      "unidade": "VAC"
+    },
+    {
+      "nome": "Nivel da Bateria",
+      "fases": {
+        "valor": "100.0",
+        "max": "100.0",
+        "min": "99.0"
+      },
+      "tipo": "m",
+      "unidade": "%"
+    },
+    {
+      "nome": "Potencia de Saida",
+      "fases": {
+        "valor": "0.0",
+        "max": "0.0",
+        "min": "0.0"
+      },
+      "tipo": "m",
+      "unidade": "%"
+    },
+    {
+      "nome": "Temperatura",
+      "fases": {
+        "valor": "40.0",
+        "max": "40.1",
+        "min": "25.4"
+      },
+      "tipo": "m",
+      "unidade": "°C"
+    },
+    {
+      "nome": "Frequencia de Saida",
+      "fases": {
+        "valor": "59.9",
+        "max": "60.0",
+        "min": "59.8"
+      },
+      "tipo": "m",
+      "unidade": "Hz"
+    },
+    {
+      "nome": "Tipo",
+      "fases": {
+        "valor": "UPS Line Interative",
+        "max": "",
+        "min": ""
+      },
+      "tipo": "m",
+      "unidade": ""
+    }
+  ],
+  "estados": [
+    {
+      "nome": "Nobreak",
+      "valor": false
+    },
+    {
+      "nome": "Carga da Bateria",
+      "valor": true
+    },
+    {
+      "nome": "Rede Eletrica",
+      "valor": true
+    },
+    {
+      "nome": "Teste",
+      "valor": false
+    },
+    {
+      "nome": "Alerta 24h",
+      "valor": false
+    },
+    {
+      "nome": "Boost",
+      "valor": false
+    },
+    {
+      "nome": "ByPass",
+      "valor": false
+    },
+    {
+      "nome": "Potencia Elevada",
+      "valor": false
+    },
+    {
+      "nome": "UPS_Wifi",
+      "valor": true
+    },
+    {
+      "nome": "LED_RGB",
+      "valor": false
+    }
+  ],
+  "deployId": "00000000-0000-4000-8000-000000000000",
+  "deployName": "Nobreak",
+  "alerta24hState": "0"
+}

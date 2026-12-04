@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 SERIAL = "000000000001"
+DEPLOY_ID = "00000000-0000-4000-8000-000000000000"
 
 
 def make_ssl_context() -> ssl.SSLContext:
@@ -55,58 +56,60 @@ class MockUps:
         self.logins: list[dict] = []
         self.meter_calls = 0
         self.other_calls: list[str] = []
+        self.last_deploy_header: str | None = None
         self.serial = SERIAL
         self.extra_meter = False
         self.drop_battery = False
         self._runner: web.AppRunner | None = None
 
     def meters_body(self) -> bytes:
+        """Mesmo formato que um SMS Premium 1800 devolveu (fases como objeto, estados booleanos)."""
+
+        def meter(nome: str, valor: str, unidade: str, minimo: str = "", maximo: str = "") -> dict:
+            return {
+                "nome": nome,
+                "fases": {"valor": valor, "max": maximo, "min": minimo},
+                "tipo": "m",
+                "unidade": unidade,
+            }
+
         meters = [
-            {
-                "nome": "Tensão de entrada",
-                "unidade": "VAC",
-                "tipo": "m",
-                "fases": [{"valor": "127"}],
-            },
-            {
-                "nome": "Tensão de saída",
-                "unidade": "VAC",
-                "tipo": "m",
-                "fases": [{"valor": "115,5"}],
-            },
-            {"nome": "Potência de saída", "unidade": "%", "tipo": "m", "fases": [{"valor": "23"}]},
-            {
-                "nome": "Frequência de saída",
-                "unidade": "Hz",
-                "tipo": "m",
-                "fases": [{"valor": "60.0"}],
-            },
-            {"nome": "Temperatura", "unidade": "C", "tipo": "m", "fases": [{"valor": "31"}]},
-            {"nome": "Modo", "unidade": "", "tipo": "t", "fases": [{"valor": "Rede"}]},
+            meter("Tensao de Entrada", "123.4", "VAC", "117.6", "123.7"),
+            meter("Tensao de Saida", "120.1", "VAC", "0.0", "120.4"),
+            meter("Potencia de Saida", "23.0", "%", "0.0", "31.0"),
+            meter("Temperatura", "40.0", "°C", "25.4", "40.1"),
+            meter("Frequencia de Saida", "59.9", "Hz", "59.8", "60.0"),
+            meter("Tipo", "UPS Line Interative", ""),
         ]
         if not self.drop_battery:
-            meters.append(
-                {"nome": "Bateria", "unidade": "%", "tipo": "m", "fases": [{"valor": "100"}]}
-            )
+            meters.append(meter("Nivel da Bateria", "100.0", "%", "99.0", "100.0"))
         if self.extra_meter:
-            meters.append(
-                {
-                    "nome": "Corrente de saída",
-                    "unidade": "A",
-                    "tipo": "m",
-                    "fases": [{"valor": "1.2"}],
-                }
-            )
+            meters.append(meter("Corrente de Saida", "1.2", "A", "0.0", "1.5"))
+        states = {
+            "Nobreak": False,
+            "Carga da Bateria": True,
+            "Rede Eletrica": True,
+            "Teste": False,
+            "Alerta 24h": False,
+            "Boost": False,
+            "ByPass": False,
+            "Potencia Elevada": False,
+            "UPS_Wifi": True,
+            "LED_RGB": False,
+            # Dois que o equipamento real não mandou: um liga/desliga e um texto desconhecidos.
+            "Beep": True,
+            "Modo": "Rede",
+        }
         body = {
             "responseStatus": "S001",
-            "tipoUPS": "1",
+            "tipoUPS": "m",
             "medidores": meters,
-            "estados": [
-                {"nome": "Rede elétrica", "valor": "1"},
-                {"nome": "Bateria baixa", "valor": "0"},
-            ],
+            "estados": [{"nome": nome, "valor": valor} for nome, valor in states.items()],
+            "deployId": DEPLOY_ID,
+            "deployName": "Nobreak",
+            "alerta24hState": "0",
         }
-        return json.dumps(body, ensure_ascii=False).encode("latin-1")
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
     async def _login(self, request: web.Request) -> web.Response:
         query = dict(request.query)
@@ -122,18 +125,19 @@ class MockUps:
             "responseStatus": "S001",
             "token": self.token,
             "refreshToken": "refresh-secreto-0001",
-            "deployId": "null",
-            "deployName": "null",
-            "perfil": "1",
+            "deployId": DEPLOY_ID,
+            "deployName": "Nobreak",
+            "perfil": "Administrador",
             "serie": self.serial,
             "usuario": self.username,
             "code": "null",
-            "features": {"deviceType": "2", "ledRGB": "null"},
+            "features": {"deviceType": "2", "ledRGB": "false"},
         }
         return web.Response(body=json.dumps(body).encode(), content_type="application/json")
 
     async def _meters(self, request: web.Request) -> web.Response:
         self.meter_calls += 1
+        self.last_deploy_header = request.headers.get("deployid")
         if self.token is None or request.headers.get("token") != self.token:
             return web.Response(
                 body=b'{\n"responseStatus":"S003"\n}', content_type="application/json"

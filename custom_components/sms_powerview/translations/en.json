@@ -77,7 +77,60 @@
   "entity": {
     "sensor": {
       "ups_type": {
-        "name": "UPS type"
+        "name": "UPS type code"
+      },
+      "input_voltage": {
+        "name": "Input voltage"
+      },
+      "output_voltage": {
+        "name": "Output voltage"
+      },
+      "battery_level": {
+        "name": "Battery level"
+      },
+      "output_load": {
+        "name": "Output load"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "output_frequency": {
+        "name": "Output frequency"
+      },
+      "topology": {
+        "name": "Type"
+      }
+    },
+    "binary_sensor": {
+      "mains": {
+        "name": "Mains power"
+      },
+      "battery_charging": {
+        "name": "Battery charging"
+      },
+      "overload": {
+        "name": "Overload"
+      },
+      "ups": {
+        "name": "UPS"
+      },
+      "test": {
+        "name": "Test"
+      },
+      "boost": {
+        "name": "Boost"
+      },
+      "bypass": {
+        "name": "Bypass"
+      },
+      "alerta_24h": {
+        "name": "Alerta 24h"
+      },
+      "wifi_module": {
+        "name": "Wi-Fi module"
+      },
+      "led_rgb": {
+        "name": "RGB LED"
       }
     }
   }

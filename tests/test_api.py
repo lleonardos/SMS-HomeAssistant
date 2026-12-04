@@ -3,13 +3,15 @@
     python -m unittest discover -s tests -t .
 
 Os corpos S002 e S003 são cópias fiéis do que um módulo UPS Wi-Fi devolveu.
-As respostas de sucesso são sintéticas: seguem o estilo do firmware e o que
-foi lido no aplicativo, e ainda precisam ser conferidas com uma amostra real.
+``fixtures/medidores_premium_1800.json`` é a resposta de ``medidores/`` de um
+SMS Premium 1800 (só o deployId foi trocado). As demais respostas de sucesso
+são sintéticas e cobrem variações de formato vistas no aplicativo.
 """
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import unittest
 
 from tests.support import FakeResponse, FakeSession, aiohttp, load_api, make_error
@@ -157,6 +159,47 @@ class HelpersTest(unittest.TestCase):
 
 
 class ParseDataTest(unittest.TestCase):
+    def test_real_premium_1800_sample(self) -> None:
+        path = Path(__file__).parent / "fixtures" / "medidores_premium_1800.json"
+        data = api.parse_data(json.loads(path.read_text(encoding="utf-8")))
+        self.assertEqual(
+            list(data.meters),
+            [
+                "tensao_de_entrada_0",
+                "tensao_de_saida_0",
+                "nivel_da_bateria_0",
+                "potencia_de_saida_0",
+                "temperatura_0",
+                "frequencia_de_saida_0",
+                "tipo_0",
+            ],
+        )
+        voltage = data.meters["tensao_de_entrada_0"]
+        self.assertEqual((voltage.value, voltage.unit, voltage.raw_unit), (123.4, "V", "VAC"))
+        self.assertEqual((voltage.minimum, voltage.maximum), (117.6, 123.7))
+        self.assertEqual((voltage.phase_count, voltage.phase_name), (1, None))
+        self.assertEqual(data.meters["temperatura_0"].unit, "°C")
+        self.assertEqual(data.meters["nivel_da_bateria_0"].value, 100.0)
+        kind = data.meters["tipo_0"]
+        self.assertEqual((kind.value, kind.unit), ("UPS Line Interative", None))
+        self.assertEqual((kind.minimum, kind.maximum), (None, None))
+        self.assertEqual(
+            {key: state.value for key, state in data.states.items()},
+            {
+                "nobreak": False,
+                "carga_da_bateria": True,
+                "rede_eletrica": True,
+                "teste": False,
+                "alerta_24h": False,
+                "boost": False,
+                "bypass": False,
+                "potencia_elevada": False,
+                "ups_wifi": True,
+                "led_rgb": False,
+            },
+        )
+        self.assertEqual(data.ups_type, "m")
+
     def test_firmware_style(self) -> None:
         data = api.parse_data(json.loads(api.decode_body(METERS_FIRMWARE)))
         self.assertEqual(

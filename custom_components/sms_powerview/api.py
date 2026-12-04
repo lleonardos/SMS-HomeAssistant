@@ -124,6 +124,8 @@ class Meter:
     unit: str | None
     raw_unit: str | None
     kind: str | None
+    minimum: Any = None
+    maximum: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,9 +279,11 @@ def parse_data(body: Any) -> PowerViewData:
             if isinstance(phase, dict):
                 value = parse_value(phase.get("valor"))
                 phase_name = clean(phase.get("nome"))
+                minimum = parse_value(phase.get("min"))
+                maximum = parse_value(phase.get("max"))
             else:
                 value = parse_value(phase)
-                phase_name = None
+                phase_name = minimum = maximum = None
             key = _free_key(meters, f"{slugify(name)}_{index}")
             meters[key] = Meter(
                 key=key,
@@ -291,6 +295,8 @@ def parse_data(body: Any) -> PowerViewData:
                 unit=normalize_unit(raw_unit),
                 raw_unit=None if raw_unit is None else str(raw_unit),
                 kind=None if kind is None else str(kind),
+                minimum=minimum,
+                maximum=maximum,
             )
 
     states: dict[str, State] = {}

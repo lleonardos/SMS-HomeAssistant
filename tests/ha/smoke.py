@@ -16,7 +16,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er, translation
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mock_ups import SERIAL, MockUps
+from mock_ups import DEPLOY_ID, SERIAL, MockUps
 
 DOMAIN = "sms_powerview"
 USER = "usuario.ha"
@@ -161,7 +161,7 @@ async def main() -> int:
         "URL normalizada", entry.data[CONF_URL] == "https://127.0.0.1:8443/", entry.data[CONF_URL]
     )
     check("impressão digital gravada", len(entry.data.get("certificate_fingerprint") or "") == 64)
-    check("título genérico, sem endereço", entry.title == "Nobreak SMS", entry.title)
+    check("título vem do deployName", entry.title == "Nobreak", entry.title)
     check("entrada carregada", entry.state is ConfigEntryState.LOADED, entry.state)
     check("logins até aqui: 1 errado + validação + setup", len(ups.logins) == 3, len(ups.logins))
 
@@ -169,59 +169,141 @@ async def main() -> int:
     registry = er.async_get(hass)
     entities = {e.unique_id: e for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
     print("  entidades:", sorted(e.entity_id for e in entities.values()))
-    check("10 entidades (7 medidores, 2 estados, tipo)", len(entities) == 10, len(entities))
+    check(
+        "20 entidades (7 medidores, 11 binários, 1 estado de texto, tipo)",
+        len(entities) == 20,
+        len(entities),
+    )
+    check(
+        "leitura mandou o deployid do login",
+        ups.last_deploy_header == DEPLOY_ID,
+        ups.last_deploy_header,
+    )
 
     def state_of(suffix: str):
         item = entities.get(f"{SERIAL}_{suffix}")
         return hass.states.get(item.entity_id) if item else None
 
+    def attr(state, name: str):
+        return state.attributes.get(name) if state is not None else None
+
     tensao = state_of("medidor_tensao_de_entrada_0")
     check(
-        "tensão de entrada 127 V",
+        "tensão de entrada 123.4 V",
         tensao is not None
-        and tensao.state == "127"
-        and tensao.attributes.get("unit_of_measurement") == "V"
-        and tensao.attributes.get("device_class") == "voltage",
+        and tensao.state == "123.4"
+        and attr(tensao, "unit_of_measurement") == "V"
+        and attr(tensao, "device_class") == "voltage",
         tensao,
     )
-    saida = state_of("medidor_tensao_de_saida_0")
-    check("vírgula decimal vira 115.5", saida is not None and saida.state == "115.5", saida)
-    bateria = state_of("medidor_bateria_0")
+    check(
+        "mínimo e máximo como atributos",
+        attr(tensao, "min") == 117.6 and attr(tensao, "max") == 123.7,
+        tensao,
+    )
+    check(
+        "nome traduzido (en)",
+        attr(tensao, "friendly_name") == "Nobreak Input voltage",
+        attr(tensao, "friendly_name"),
+    )
+    bateria = state_of("medidor_nivel_da_bateria_0")
     check(
         "bateria 100 % com classe battery",
         bateria is not None
-        and bateria.state == "100"
-        and bateria.attributes.get("device_class") == "battery",
+        and bateria.state == "100.0"
+        and attr(bateria, "device_class") == "battery",
         bateria,
     )
     carga = state_of("medidor_potencia_de_saida_0")
     check(
         "percentual que não é bateria fica sem classe",
         carga is not None
-        and carga.attributes.get("device_class") is None
-        and carga.attributes.get("unit_of_measurement") == "%",
+        and attr(carga, "device_class") is None
+        and attr(carga, "unit_of_measurement") == "%",
         carga,
     )
     temp = state_of("medidor_temperatura_0")
     check(
         "temperatura em °C",
-        temp is not None and temp.attributes.get("device_class") == "temperature",
+        attr(temp, "device_class") == "temperature" and temp.state == "40.0",
         temp,
     )
-    modo = state_of("medidor_modo_0")
+    freq = state_of("medidor_frequencia_de_saida_0")
     check(
-        "medidor de texto",
-        modo is not None and modo.state == "Rede" and "unit_of_measurement" not in modo.attributes,
-        modo,
+        "frequência em Hz", attr(freq, "device_class") == "frequency" and freq.state == "59.9", freq
+    )
+    tipo = state_of("medidor_tipo_0")
+    check(
+        "medidor de texto (Tipo), diagnóstico",
+        tipo is not None
+        and tipo.state == "UPS Line Interative"
+        and "unit_of_measurement" not in tipo.attributes
+        and entities[f"{SERIAL}_medidor_tipo_0"].entity_category == "diagnostic",
+        tipo,
     )
     rede = state_of("estado_rede_eletrica")
-    check("estado bruto", rede is not None and rede.state == "1", rede)
-    tipo = state_of("tipo_ups")
-    check("tipo de UPS", tipo is not None and tipo.state == "1", tipo)
     check(
-        "nomes com acento preservados (latin-1)",
-        tensao is not None and "Tensão de entrada" in tensao.attributes.get("friendly_name", ""),
-        tensao and tensao.attributes.get("friendly_name"),
+        "rede elétrica: binário ligado, classe power",
+        rede is not None
+        and rede.entity_id.startswith("binary_sensor.")
+        and rede.state == "on"
+        and attr(rede, "device_class") == "power",
+        rede,
+    )
+    carregando = state_of("estado_carga_da_bateria")
+    check(
+        "carga da bateria: classe battery_charging",
+        carregando is not None
+        and carregando.state == "on"
+        and attr(carregando, "device_class") == "battery_charging",
+        carregando,
+    )
+    sobrecarga = state_of("estado_potencia_elevada")
+    check(
+        "potência elevada: desligado, classe problem",
+        sobrecarga is not None
+        and sobrecarga.state == "off"
+        and attr(sobrecarga, "device_class") == "problem",
+        sobrecarga,
+    )
+    nobreak = state_of("estado_nobreak")
+    check(
+        "estado sem sentido confirmado fica sem classe",
+        nobreak is not None and nobreak.state == "off" and attr(nobreak, "device_class") is None,
+        nobreak,
+    )
+    wifi = entities.get(f"{SERIAL}_estado_ups_wifi")
+    check(
+        "UPS_Wifi é diagnóstico",
+        wifi is not None
+        and wifi.entity_category == "diagnostic"
+        and wifi.domain == "binary_sensor",
+        wifi,
+    )
+    beep = state_of("estado_beep")
+    check(
+        "binário desconhecido usa o nome do equipamento",
+        beep is not None and beep.state == "on" and attr(beep, "friendly_name") == "Nobreak Beep",
+        beep,
+    )
+    modo = state_of("estado_modo")
+    check(
+        "estado de texto continua sensor",
+        modo is not None and modo.entity_id.startswith("sensor.") and modo.state == "Rede",
+        modo,
+    )
+    tipo_ups = entities.get(f"{SERIAL}_tipo_ups")
+    check(
+        "código tipoUPS registrado mas desativado",
+        tipo_ups is not None and tipo_ups.disabled_by is not None,
+        tipo_ups,
+    )
+    names = await translation.async_get_translations(hass, "pt-BR", "entity", [DOMAIN])
+    check(
+        "nomes em português com acento",
+        names.get(f"component.{DOMAIN}.entity.sensor.input_voltage.name") == "Tensão de entrada"
+        and names.get(f"component.{DOMAIN}.entity.binary_sensor.mains.name") == "Rede elétrica",
+        len(names),
     )
 
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
@@ -229,7 +311,8 @@ async def main() -> int:
         "um dispositivo com número de série",
         len(devices) == 1
         and devices[0].serial_number == SERIAL
-        and devices[0].manufacturer == "SMS (Legrand)",
+        and devices[0].manufacturer == "SMS (Legrand)"
+        and devices[0].name == "Nobreak",
         devices,
     )
 
@@ -273,7 +356,7 @@ async def main() -> int:
         and corrente.attributes.get("device_class") == "current",
         corrente,
     )
-    bateria = state_of("medidor_bateria_0")
+    bateria = state_of("medidor_nivel_da_bateria_0")
     check(
         "medidor que some fica indisponível",
         bateria is not None and bateria.state == "unavailable",
@@ -322,13 +405,14 @@ async def main() -> int:
             "127.0.0.1",
             entry.data["certificate_fingerprint"],
             entry.data["iddevice"],
+            DEPLOY_ID,
         )
         if s in diag
     ]
     check("diagnóstico sem segredos", not leaks, leaks)
     check(
         "diagnóstico traz as leituras",
-        '"tensao_de_entrada_0"' in diag and "Tensão de entrada" in diag,
+        '"tensao_de_entrada_0"' in diag and "Tensao de Entrada" in diag,
     )
 
     # ---------- reconfigurar (entrada carregada) ----------
@@ -403,7 +487,7 @@ async def main() -> int:
         )
         coordinator = entry.runtime_data
         tensao = state_of("medidor_tensao_de_entrada_0")
-        check("leituras de volta", tensao is not None and tensao.state == "127", tensao)
+        check("leituras de volta", tensao is not None and tensao.state == "123.4", tensao)
 
     # ---------- outro número de série ----------
     ups.serial = "999999999999"
