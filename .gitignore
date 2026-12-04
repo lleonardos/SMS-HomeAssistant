@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Saída da sonda: respostas do seu nobreak. Não envie para o repositório.
+amostras/

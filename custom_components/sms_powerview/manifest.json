@@ -1,0 +1,12 @@
+{
+  "domain": "sms_powerview",
+  "name": "SMS PowerView",
+  "codeowners": ["@lleonardos"],
+  "config_flow": true,
+  "documentation": "https://github.com/lleonardos/SMS-HomeAssistant",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/lleonardos/SMS-HomeAssistant/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

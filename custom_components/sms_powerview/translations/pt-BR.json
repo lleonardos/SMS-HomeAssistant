@@ -1,0 +1,84 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Nobreak SMS",
+        "description": "Informe o endereço do nobreak na rede e uma conta do painel dele. Prefira um usuário criado só para o Home Assistant (no painel: Usuários → Novo, perfil Básico). A integração só lê as medições; nenhum comando é enviado ao nobreak.",
+        "data": {
+          "url": "Endereço",
+          "username": "Usuário",
+          "password": "Senha",
+          "iddevice": "ID do dispositivo",
+          "code": "Código"
+        },
+        "data_description": {
+          "url": "IP ou nome do nobreak, por exemplo 192.168.1.50. A conexão é sempre HTTPS.",
+          "iddevice": "Opcional. Identifica o Home Assistant perante o nobreak; em branco, é gerado automaticamente.",
+          "code": "Opcional. Só preencha se a sua conta exigir um código no login."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Autenticar de novo",
+        "description": "O nobreak {name} recusou a conta gravada ou apresentou outro certificado. Ao confirmar, o certificado atual passa a ser o aceito.",
+        "data": {
+          "username": "Usuário",
+          "password": "Senha",
+          "code": "Código"
+        },
+        "data_description": {
+          "code": "Opcional. Só preencha se a sua conta exigir um código no login."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigurar {name}",
+        "description": "Altere o endereço ou a conta. A senha precisa ser digitada de novo.",
+        "data": {
+          "url": "Endereço",
+          "username": "Usuário",
+          "password": "Senha",
+          "iddevice": "ID do dispositivo",
+          "code": "Código"
+        },
+        "data_description": {
+          "url": "IP ou nome do nobreak, por exemplo 192.168.1.50. A conexão é sempre HTTPS.",
+          "iddevice": "Mantenha o valor atual para o nobreak continuar reconhecendo o Home Assistant.",
+          "code": "Opcional. Só preencha se a sua conta exigir um código no login."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Endereço inválido. Use o IP ou nome do nobreak; só HTTPS é aceito.",
+      "invalid_auth": "O nobreak recusou o login. Confira usuário e senha antes de tentar de novo.",
+      "cannot_connect": "Sem resposta do nobreak nesse endereço.",
+      "certificate_error": "Não foi possível conferir o certificado do nobreak.",
+      "unexpected_response": "O nobreak respondeu de um jeito que a integração não entende. Veja o registro do Home Assistant.",
+      "unknown": "Erro inesperado. Veja o registro do Home Assistant."
+    },
+    "abort": {
+      "already_configured": "Este nobreak já está configurado.",
+      "reauth_successful": "Autenticação atualizada.",
+      "reconfigure_successful": "Configuração atualizada.",
+      "wrong_device": "Esse endereço responde como outro nobreak (número de série diferente)."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opções",
+        "data": {
+          "scan_interval": "Intervalo entre leituras"
+        },
+        "data_description": {
+          "scan_interval": "Em segundos, de 10 a 3600."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ups_type": {
+        "name": "Tipo de UPS"
+      }
+    }
+  }
+}

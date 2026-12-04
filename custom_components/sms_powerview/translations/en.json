@@ -1,0 +1,84 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SMS UPS",
+        "description": "Enter the UPS address on your network and an account from its web panel. Prefer a user created just for Home Assistant (in the panel: Usuários → Novo, Básico profile). The integration only reads measurements; no command is ever sent to the UPS.",
+        "data": {
+          "url": "Address",
+          "username": "Username",
+          "password": "Password",
+          "iddevice": "Device ID",
+          "code": "Code"
+        },
+        "data_description": {
+          "url": "IP address or host name of the UPS, for example 192.168.1.50. The connection is always HTTPS.",
+          "iddevice": "Optional. Identifies Home Assistant to the UPS; generated automatically when left blank.",
+          "code": "Optional. Fill in only if your account requires a code at login."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Authenticate again",
+        "description": "The UPS {name} rejected the stored account or presented a different certificate. On confirmation, the current certificate becomes the accepted one.",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "code": "Code"
+        },
+        "data_description": {
+          "code": "Optional. Fill in only if your account requires a code at login."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure {name}",
+        "description": "Change the address or the account. The password must be typed again.",
+        "data": {
+          "url": "Address",
+          "username": "Username",
+          "password": "Password",
+          "iddevice": "Device ID",
+          "code": "Code"
+        },
+        "data_description": {
+          "url": "IP address or host name of the UPS, for example 192.168.1.50. The connection is always HTTPS.",
+          "iddevice": "Keep the current value so the UPS keeps recognising Home Assistant.",
+          "code": "Optional. Fill in only if your account requires a code at login."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Invalid address. Use the IP address or host name of the UPS; only HTTPS is accepted.",
+      "invalid_auth": "The UPS rejected the login. Check the username and password before trying again.",
+      "cannot_connect": "No response from the UPS at this address.",
+      "certificate_error": "The UPS certificate could not be checked.",
+      "unexpected_response": "The UPS answered in a way the integration does not understand. See the Home Assistant log.",
+      "unknown": "Unexpected error. See the Home Assistant log."
+    },
+    "abort": {
+      "already_configured": "This UPS is already configured.",
+      "reauth_successful": "Authentication updated.",
+      "reconfigure_successful": "Configuration updated.",
+      "wrong_device": "This address answers as a different UPS (another serial number)."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "data": {
+          "scan_interval": "Polling interval"
+        },
+        "data_description": {
+          "scan_interval": "In seconds, from 10 to 3600."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ups_type": {
+        "name": "UPS type"
+      }
+    }
+  }
+}
