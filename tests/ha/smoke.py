@@ -13,6 +13,7 @@ from homeassistant import bootstrap, config_entries, runner
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_SCAN_INTERVAL, CONF_URL, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, translation
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -170,8 +171,8 @@ async def main() -> int:
     entities = {e.unique_id: e for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
     print("  entidades:", sorted(e.entity_id for e in entities.values()))
     check(
-        "20 entidades (7 medidores, 11 binários, 1 estado de texto, tipo)",
-        len(entities) == 20,
+        "24 entidades (7 medidores, 11 binários, 1 estado de texto, tipo, 4 botões)",
+        len(entities) == 24,
         len(entities),
     )
     check(
@@ -363,6 +364,155 @@ async def main() -> int:
         bateria,
     )
     ups.drop_battery = False
+
+    # ---------- comandos ----------
+    entities = {e.unique_id: e for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
+    buttons = {
+        uid.rsplit("_comando_", 1)[1]: e for uid, e in entities.items() if "_comando_" in uid
+    }
+    check(
+        "4 botões, só o de bateria baixa desativado",
+        sorted(buttons)
+        == ["beep", "cancelar_teste", "teste_10_segundos", "teste_ate_bateria_baixa"]
+        and [k for k, e in buttons.items() if e.disabled_by] == ["teste_ate_bateria_baixa"],
+        {k: e.disabled_by for k, e in buttons.items()},
+    )
+    check(
+        "nenhum comando enviado sem alguém apertar",
+        ups.command_attempts == [],
+        ups.command_attempts,
+    )
+
+    async def press(key: str):
+        try:
+            await hass.services.async_call(
+                "button", "press", {"entity_id": buttons[key].entity_id}, blocking=True
+            )
+        except HomeAssistantError as err:
+            return str(err)
+        return None
+
+    reads = ups.meter_calls
+    error = await press("beep")
+    await settle(hass)
+    check(
+        "beep: um único POST disparo com tipoEvento=5",
+        error is None and ups.command_attempts == [({"tipoEvento": "5"}, "S001")],
+        (error, ups.command_attempts),
+    )
+    check("leitura atualizada depois do comando", ups.meter_calls > reads, ups.meter_calls - reads)
+    error = await press("teste_10_segundos")
+    check(
+        "teste de 10 s: tipoEvento=1",
+        error is None
+        and ups.commands[-1] == {"tipoEvento": "1"}
+        and len(ups.command_attempts) == 2,
+        (error, ups.command_attempts),
+    )
+
+    for flag, expected in (("bypass", "bypass"), ("output_off", "0 V")):
+        setattr(ups, flag, True)
+        await coordinator.async_refresh()
+        await settle(hass)
+        sent = len(ups.command_attempts)
+        error = await press("teste_10_segundos")
+        check(
+            f"teste recusado com {flag}, sem enviar nada",
+            error is not None and expected in error and len(ups.command_attempts) == sent,
+            (error, len(ups.command_attempts) - sent),
+        )
+        error = await press("cancelar_teste")
+        check(
+            f"cancelar teste continua permitido com {flag}",
+            error is None and ups.commands[-1] == {"tipoEvento": "4"},
+            error,
+        )
+        setattr(ups, flag, False)
+    await coordinator.async_refresh()
+    await settle(hass)
+
+    ups.token = "trocado-de-novo"
+    logins, sent = len(ups.logins), len(ups.command_attempts)
+    error = await press("beep")
+    await settle(hass)
+    check(
+        "sessão expirada no comando: um novo login e um reenvio",
+        error is None
+        and len(ups.logins) == logins + 1
+        and [status for _q, status in ups.command_attempts[sent:]] == ["S003", "S001"],
+        (error, ups.command_attempts[sent:]),
+    )
+
+    # ---------- token vencido: 24 horas depois do login ----------
+    coordinator = entry.runtime_data
+    ups.expire_token()
+    logins, reads = len(ups.logins), ups.meter_calls
+    await coordinator.async_refresh()
+    await settle(hass)
+    tensao = state_of("medidor_tensao_de_entrada_0")
+    check(
+        "token vencido (S010): um novo login e as leituras continuam",
+        coordinator.last_update_success
+        and len(ups.logins) == logins + 1
+        and ups.meter_calls == reads + 2
+        and tensao is not None
+        and tensao.state == "123.4",
+        (coordinator.last_exception, len(ups.logins) - logins, ups.meter_calls - reads, tensao),
+    )
+    ups.expire_token()
+    logins, sent = len(ups.logins), len(ups.command_attempts)
+    error = await press("cancelar_teste")
+    await settle(hass)
+    check(
+        "token vencido (S010) no comando: um novo login e um reenvio",
+        error is None
+        and len(ups.logins) == logins + 1
+        and [status for _q, status in ups.command_attempts[sent:]] == ["S010", "S001"],
+        (error, ups.command_attempts[sent:]),
+    )
+
+    # ---------- recusa desconhecida: falha, mas volta sozinho ----------
+    ups.refuse_reads = "S255"
+    logins = len(ups.logins)
+    await coordinator.async_refresh()
+    await settle(hass)
+    tensao = state_of("medidor_tensao_de_entrada_0")
+    check(
+        "recusa desconhecida logo depois de um login: indisponível, sem outro login",
+        not coordinator.last_update_success
+        and tensao is not None
+        and tensao.state == "unavailable"
+        and len(ups.logins) == logins
+        and not [f for f in flows.async_progress() if f["handler"] == DOMAIN],
+        (tensao, len(ups.logins) - logins),
+    )
+    ups.refuse_reads = None
+    await coordinator.async_refresh()
+    await settle(hass)
+    tensao = state_of("medidor_tensao_de_entrada_0")
+    check(
+        "recusa passou: a leitura seguinte volta sem recarregar a integração",
+        coordinator.last_update_success
+        and entry.runtime_data is coordinator
+        and tensao is not None
+        and tensao.state == "123.4",
+        (coordinator.last_exception, tensao),
+    )
+
+    ups.forbid_commands = True
+    sent = len(ups.command_attempts)
+    error = await press("beep")
+    await settle(hass)
+    check(
+        "sem permissão: erro claro, um pedido, sem reautenticação",
+        error is not None
+        and "permissão" in error
+        and len(ups.command_attempts) == sent + 1
+        and not [f for f in flows.async_progress() if f["handler"] == DOMAIN],
+        (error, len(ups.command_attempts) - sent),
+    )
+    ups.forbid_commands = False
+    commands_so_far = len(ups.command_attempts)
 
     # ---------- opções ----------
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -562,7 +712,18 @@ async def main() -> int:
     check("remove", not hass.config_entries.async_entries(DOMAIN))
 
     # ---------- o que foi para o fio e para o registro ----------
-    check("nenhuma rota além de login/ e medidores/", not ups.other_calls, ups.other_calls)
+    check("nenhuma rota além de login/, medidores/ e disparo", not ups.other_calls, ups.other_calls)
+    check(
+        "opções, reconfiguração, reautenticação e descarga não enviaram comandos",
+        len(ups.command_attempts) == commands_so_far,
+        len(ups.command_attempts) - commands_so_far,
+    )
+    check(
+        "só os comandos 1, 4 e 5 foram ao fio",
+        {q.get("tipoEvento") for q, _s in ups.command_attempts} == {"1", "4", "5"}
+        and all(set(q) == {"tipoEvento"} for q, _s in ups.command_attempts),
+        ups.command_attempts,
+    )
     text = "\n".join(RECORDS)
     leaks = [
         s for s in (PASSWORD, NEW_PASSWORD, "password=", "token-secreto", "Senha%26") if s in text

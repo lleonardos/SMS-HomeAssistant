@@ -31,8 +31,27 @@ Um dispositivo por nobreak. Num SMS Premium 1800:
 
 Os sensores são criados a partir do que o nobreak responde, então a lista varia por
 modelo: medidores e estados que a integração não conhece aparecem com o nome que o
-equipamento informa. A integração **só lê**: usa `login/` e `medidores/` e nunca chama
-as rotas de comando do aplicativo (teste de bateria, desligamento etc.).
+equipamento informa.
+
+### Comandos
+
+A integração só lê, a não ser quando você aperta um destes botões:
+
+| Botão | O que envia | Observação |
+| --- | --- | --- |
+| Teste de bateria (10 s) | teste rápido | recusado sem rede, com a saída desligada ou em bypass |
+| Teste até bateria baixa | teste até a autonomia baixa | **desativado por padrão**; mesmas condições |
+| Cancelar teste de bateria | interrompe um teste | |
+| Beep | comando "beep" do aplicativo | |
+
+Nada é enviado sozinho: cada toque gera um único pedido, que não é repetido se a conexão
+falhar. Os comandos de desligamento que o aplicativo tem (desligar o nobreak, desligar e
+religar) **não** fazem parte da integração, e o cliente recusa qualquer outro código.
+Agendamentos e LED RGB também ficaram de fora: agendar é trabalho das automações do Home
+Assistant, e o Premium 1800 informa que não tem LED RGB.
+
+Os comandos foram levantados no aplicativo e testados contra um nobreak simulado. Em
+equipamento real, confira primeiro o Beep.
 
 ## Instalação
 
@@ -59,8 +78,9 @@ foram testadas).
 
 Recomendações:
 
-- Crie no painel do nobreak um usuário só para o Home Assistant
-  (*Usuários → Novo*, perfil *Básico*), em vez de usar o administrador.
+- Se só quiser as leituras, crie no painel do nobreak um usuário só para o Home
+  Assistant (*Usuários → Novo*, perfil *Básico*). Os botões de comando provavelmente
+  exigem perfil *Administrador*: sem permissão, o botão mostra um erro e nada acontece.
 - Reserve um IP fixo para o nobreak no roteador.
 - Use nesse usuário uma senha só com letras e números. O login viaja como parâmetro
   de URL e não se sabe como o firmware trata caracteres especiais.

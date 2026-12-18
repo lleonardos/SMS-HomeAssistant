@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Nobreak SMS",
-        "description": "Informe o endereço do nobreak na rede e uma conta do painel dele. Prefira um usuário criado só para o Home Assistant (no painel: Usuários → Novo, perfil Básico). A integração só lê as medições; nenhum comando é enviado ao nobreak.",
+        "description": "Informe o endereço do nobreak na rede e uma conta do painel dele. A integração lê as medições e só envia um comando quando você aperta um dos botões dela (teste de bateria, cancelar teste, beep); ela não tem comando de desligamento. Para somente leitura, um usuário de perfil Básico basta; os botões provavelmente exigem perfil Administrador.",
         "data": {
           "url": "Endereço",
           "username": "Usuário",
@@ -131,6 +131,20 @@
       },
       "led_rgb": {
         "name": "LED RGB"
+      }
+    },
+    "button": {
+      "battery_test_10s": {
+        "name": "Teste de bateria (10 s)"
+      },
+      "battery_test_until_low": {
+        "name": "Teste até bateria baixa"
+      },
+      "cancel_battery_test": {
+        "name": "Cancelar teste de bateria"
+      },
+      "beep": {
+        "name": "Beep"
       }
     }
   }

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "SMS UPS",
-        "description": "Enter the UPS address on your network and an account from its web panel. Prefer a user created just for Home Assistant (in the panel: Usuários → Novo, Básico profile). The integration only reads measurements; no command is ever sent to the UPS.",
+        "description": "Enter the UPS address on your network and an account from its web panel. The integration reads measurements and only sends a command when you press one of its buttons (battery test, cancel test, beep); it has no shutdown command. For read-only use a Básico profile user is enough; the buttons probably require the Administrador profile.",
         "data": {
           "url": "Address",
           "username": "Username",
@@ -131,6 +131,20 @@
       },
       "led_rgb": {
         "name": "RGB LED"
+      }
+    },
+    "button": {
+      "battery_test_10s": {
+        "name": "Battery test (10 s)"
+      },
+      "battery_test_until_low": {
+        "name": "Battery test until low"
+      },
+      "cancel_battery_test": {
+        "name": "Cancel battery test"
+      },
+      "beep": {
+        "name": "Beep"
       }
     }
   }

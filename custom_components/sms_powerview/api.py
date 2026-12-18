@@ -9,6 +9,8 @@ O que foi observado num módulo "UPS Wi-Fi" real:
 * a base fica em ``https://HOST/sms/mobile/`` e a barra final é obrigatória;
 * erros chegam com HTTP 200 e um ``responseStatus`` (S002 = credenciais
   recusadas, S003 = token inválido);
+* o token vale 24 horas a partir do login; depois disso ``medidores/``
+  responde S010 até um novo login;
 * valores nulos vêm como o texto ``"null"``;
 * ``DELETE login/`` responde 405, então não existe logout;
 * o certificado TLS é emitido por uma CA própria do fabricante e não traz o
@@ -27,6 +29,7 @@ import hashlib
 import json
 import re
 import ssl
+import time
 from typing import Any
 import unicodedata
 from urllib.parse import urlsplit
@@ -36,15 +39,37 @@ import aiohttp
 API_PATH = "sms/mobile/"
 ROUTE_LOGIN = "login/"
 ROUTE_METERS = "medidores/"
+# Sem barra no fim: é assim que o aplicativo chama e o equipamento responde.
+ROUTE_COMMAND = "disparo"
+
+# Valores de ``tipoEvento`` (enum Disparos do aplicativo). Só entram aqui os
+# comandos que não cortam a energia da saída; os de desligamento (6, 7 e 8)
+# ficam de fora de propósito.
+COMMAND_TEST_10_SECONDS = "1"
+COMMAND_TEST_UNTIL_LOW_BATTERY = "3"
+COMMAND_CANCEL_TEST = "4"
+COMMAND_BEEP = "5"
+ALLOWED_COMMANDS = frozenset(
+    {COMMAND_TEST_10_SECONDS, COMMAND_TEST_UNTIL_LOW_BATTERY, COMMAND_CANCEL_TEST, COMMAND_BEEP}
+)
 OS_DEVICE = "android"
 REQUEST_TIMEOUT = 15
 PROBE_TIMEOUT = 10
+# Intervalo mínimo entre logins feitos por causa de uma resposta desconhecida.
+RELOGIN_MIN_INTERVAL = 600
 
 STATUS_OK = "S001"
 STATUS_INVALID_AUTH = "S002"
 STATUS_INVALID_TOKEN = "S003"
+# Não está na tabela do painel web. Foi o que um SMS Premium 1800 passou a
+# responder em ``medidores/`` exatas 24 horas depois de cada login.
+STATUS_EXPIRED_TOKEN = "S010"
 STATUS_NOT_AUTHENTICATED = "S016"
 STATUS_FORBIDDEN = "S017"
+# Respostas que pedem um novo login.
+SESSION_REJECTED_STATUSES = frozenset(
+    {STATUS_INVALID_TOKEN, STATUS_EXPIRED_TOKEN, STATUS_NOT_AUTHENTICATED}
+)
 
 # Mesmos códigos usados pelo painel web do módulo.
 STATUS_MESSAGES = {
@@ -52,6 +77,7 @@ STATUS_MESSAGES = {
     "S002": "usuário ou senha inválidos",
     "S003": "token de acesso inválido",
     "S005": "comando inválido",
+    "S010": "token de acesso expirado",
     "S016": "usuário não está autenticado",
     "S017": "usuário não tem permissão",
     "S048": "não foi possível decifrar os dados",
@@ -103,6 +129,14 @@ class PowerViewResponseError(PowerViewError):
 
     def __init__(self, message: str, status: str | None = None) -> None:
         """Guarda o ``responseStatus`` quando existir."""
+        super().__init__(message)
+        self.status = status
+
+
+class PowerViewCommandError(PowerViewError):
+    """O equipamento respondeu, mas não aceitou o comando."""
+
+    def __init__(self, message: str, status: str | None = None) -> None:
         super().__init__(message)
         self.status = status
 
@@ -458,6 +492,7 @@ class PowerViewClient:
         self._ssl: Any = aiohttp.Fingerprint(bytes.fromhex(fingerprint)) if fingerprint else True
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._lock = asyncio.Lock()
+        self._last_login: float | None = None
         self.session_info: SessionInfo | None = None
 
     async def _request(
@@ -534,6 +569,7 @@ class PowerViewClient:
         if deploy_id is None and isinstance(reply, dict):
             deploy_id = clean(reply.get("deployId"))
         features = unpack(body.get("features"))
+        self._last_login = time.monotonic()
         self.session_info = SessionInfo(
             token=str(token),
             refresh_token=_text(body.get("refreshToken")),
@@ -550,18 +586,22 @@ class PowerViewClient:
         )
         return self.session_info
 
-    async def _async_fetch_meters(self) -> dict[str, Any]:
-        """Lê ``medidores/`` com a sessão atual."""
+    def _session_headers(self) -> dict[str, str]:
+        """Cabeçalhos da sessão atual; sem sessão, pede um novo login."""
         info = self.session_info
         if info is None:
             raise _SessionRejected
         headers = {"token": info.token}
         if info.deploy_id:
             headers["deployid"] = info.deploy_id
-        reply = await self._request("GET", ROUTE_METERS, headers=headers)
+        return headers
+
+    async def _async_fetch_meters(self) -> dict[str, Any]:
+        """Lê ``medidores/`` com a sessão atual."""
+        reply = await self._request("GET", ROUTE_METERS, headers=self._session_headers())
         body = payload(reply)
         status = response_status(reply, body)
-        if status in (STATUS_INVALID_TOKEN, STATUS_NOT_AUTHENTICATED):
+        if status in SESSION_REJECTED_STATUSES:
             raise _SessionRejected
         if status == STATUS_FORBIDDEN:
             raise PowerViewAuthError(f"Leitura recusada: {describe_status(status)}")
@@ -574,14 +614,61 @@ class PowerViewClient:
             raise PowerViewResponseError("Resposta sem a lista de medidores", status)
         return body
 
+    def _login_is_recent(self) -> bool:
+        """Diz se o último login foi há menos de ``RELOGIN_MIN_INTERVAL`` segundos."""
+        return (
+            self._last_login is not None
+            and time.monotonic() - self._last_login < RELOGIN_MIN_INTERVAL
+        )
+
     async def async_get_data(self) -> PowerViewData:
-        """Devolve as leituras atuais, com no máximo um login por chamada."""
+        """Devolve as leituras atuais, com no máximo um login por chamada.
+
+        Uma sessão recusada (S003, S010 ou S016) é trocada por um novo login.
+        Uma resposta desconhecida também, porque o equipamento usa códigos que
+        não estão documentados e uma sessão vencida deixaria todas as leituras
+        seguintes falhando. Nesse segundo caso o login só é refeito se o último
+        não for recente, para um defeito de outra origem não virar um login a
+        cada leitura.
+        """
+        async with self._lock:
+            if self.session_info is not None:
+                try:
+                    return parse_data(await self._async_fetch_meters())
+                except _SessionRejected:
+                    self.session_info = None
+                except PowerViewConnectionError:
+                    # Não houve resposta: a sessão pode continuar valendo.
+                    raise
+                except (PowerViewResponseError, PowerViewAuthError):
+                    if self._login_is_recent():
+                        raise
+                    self.session_info = None
+            await self.async_login()
+            try:
+                return parse_data(await self._async_fetch_meters())
+            except _SessionRejected:
+                self.session_info = None
+                raise PowerViewResponseError(
+                    "O equipamento recusou a sessão logo depois do login",
+                    STATUS_INVALID_TOKEN,
+                ) from None
+
+    async def async_send_command(self, event: str) -> None:
+        """Envia um comando (``POST disparo``) e confere que foi aceito.
+
+        O pedido só é repetido quando o equipamento recusa a sessão, caso em
+        que o comando não foi executado. Depois de um erro de conexão nada é
+        reenviado: o comando pode ter chegado.
+        """
+        if event not in ALLOWED_COMMANDS:
+            raise ValueError(f"Comando não permitido: {event!r}")
         async with self._lock:
             fresh_login = self.session_info is None
             if fresh_login:
                 await self.async_login()
             try:
-                body = await self._async_fetch_meters()
+                await self._async_post_command(event)
             except _SessionRejected:
                 self.session_info = None
                 if fresh_login:
@@ -591,14 +678,32 @@ class PowerViewClient:
                     ) from None
                 await self.async_login()
                 try:
-                    body = await self._async_fetch_meters()
+                    await self._async_post_command(event)
                 except _SessionRejected:
                     self.session_info = None
                     raise PowerViewResponseError(
                         "O equipamento recusou a sessão logo depois do login",
                         STATUS_INVALID_TOKEN,
                     ) from None
-            return parse_data(body)
+
+    async def _async_post_command(self, event: str) -> None:
+        """Um único ``POST disparo`` com a sessão atual."""
+        reply = await self._request(
+            "POST", ROUTE_COMMAND, params={"tipoEvento": event}, headers=self._session_headers()
+        )
+        status = response_status(reply, payload(reply))
+        if status in SESSION_REJECTED_STATUSES:
+            raise _SessionRejected
+        if status == STATUS_FORBIDDEN:
+            raise PowerViewCommandError(
+                "Este usuário não tem permissão para enviar comandos "
+                "(use uma conta de perfil Administrador)",
+                status,
+            )
+        if status != STATUS_OK:
+            raise PowerViewCommandError(
+                f"O nobreak não aceitou o comando: {describe_status(status)}", status
+            )
 
 
 def _text(value: Any) -> str | None:

@@ -25,6 +25,9 @@ FINGERPRINT = "ab" * 32
 # Capturado do equipamento: GET medidores/ sem token.
 REAL_S003 = b'{\n"responseStatus":"S003"\n}'
 
+# O que o equipamento passou a responder em medidores/ 24 horas depois do login.
+REAL_S010 = b'{\n"responseStatus":"S010"\n}'
+
 # Capturado do equipamento: POST login/ sem credenciais.
 REAL_S002_LOGIN = (
     b'{\n"responseStatus":"S002",\n"token":"null",\n"refreshToken":"null",\n'
@@ -352,6 +355,122 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(session.calls[4][2]["headers"], {"token": "tok-2"})
 
+    async def test_token_expired_after_24h_gets_a_new_login(self) -> None:
+        session = FakeSession(
+            FakeResponse(LOGIN_OK),
+            FakeResponse(METERS_FIRMWARE),
+            FakeResponse(REAL_S010),
+            FakeResponse(LOGIN_OK_2),
+            FakeResponse(METERS_FIRMWARE),
+        )
+        client = make_client(session)
+        await client.async_get_data()
+        data = await client.async_get_data()
+        self.assertEqual(
+            session.methods,
+            ["POST login/", "GET medidores/", "GET medidores/", "POST login/", "GET medidores/"],
+        )
+        self.assertEqual(session.calls[4][2]["headers"], {"token": "tok-2"})
+        self.assertEqual(data.meters["bateria_0"].value, 100)
+        self.assertEqual(client.session_info.token, "tok-2")
+
+    async def test_unknown_refusal_of_an_old_session_gets_a_new_login(self) -> None:
+        refusals = [
+            FakeResponse('{"responseStatus":"S255"}'),
+            FakeResponse('{"responseStatus":"S017"}'),
+            FakeResponse('{"responseStatus":"S001"}'),
+            FakeResponse(b"oops", status=500),
+            FakeResponse(b"<html>nao e json</html>"),
+            FakeResponse('{"responseStatus":"S001","medidores":"null"}'),
+        ]
+        for refusal in refusals:
+            with self.subTest(body=refusal._body, status=refusal.status):
+                session = FakeSession(
+                    refusal, FakeResponse(LOGIN_OK_2), FakeResponse(METERS_FIRMWARE)
+                )
+                client = make_client(session)
+                client.session_info = api.SessionInfo(token="velho")
+                data = await client.async_get_data()
+                self.assertEqual(
+                    session.methods, ["GET medidores/", "POST login/", "GET medidores/"]
+                )
+                self.assertEqual(session.calls[0][2]["headers"], {"token": "velho"})
+                self.assertEqual(session.calls[2][2]["headers"], {"token": "tok-2"})
+                self.assertIn("bateria_0", data.meters)
+
+    async def test_unknown_refusal_costs_one_login_per_interval(self) -> None:
+        unknown = '{"responseStatus":"S255"}'
+        session = FakeSession(
+            FakeResponse(unknown),
+            FakeResponse(LOGIN_OK),
+            FakeResponse(unknown),
+            # leituras seguintes, ainda dentro do intervalo: nenhum login
+            FakeResponse(unknown),
+            FakeResponse(b"oops", status=500),
+            # passado o intervalo: mais um login, e dessa vez resolve
+            FakeResponse(unknown),
+            FakeResponse(LOGIN_OK_2),
+            FakeResponse(METERS_FIRMWARE),
+        )
+        client = make_client(session)
+        client.session_info = api.SessionInfo(token="velho")
+        with self.assertRaises(api.PowerViewResponseError) as caught:
+            await client.async_get_data()
+        self.assertEqual(caught.exception.status, "S255")
+        self.assertEqual(session.methods, ["GET medidores/", "POST login/", "GET medidores/"])
+
+        for _ in range(2):
+            with self.assertRaises(api.PowerViewResponseError):
+                await client.async_get_data()
+        self.assertEqual(session.methods[3:], ["GET medidores/", "GET medidores/"])
+        self.assertEqual(client.session_info.token, "tok-1")
+
+        client._last_login -= api.RELOGIN_MIN_INTERVAL + 1
+        await client.async_get_data()
+        self.assertEqual(session.methods[5:], ["GET medidores/", "POST login/", "GET medidores/"])
+        self.assertEqual(client.session_info.token, "tok-2")
+
+    async def test_expired_token_is_renewed_even_right_after_a_login(self) -> None:
+        session = FakeSession(
+            FakeResponse(LOGIN_OK),
+            FakeResponse(METERS_FIRMWARE),
+            FakeResponse(REAL_S010),
+            FakeResponse(LOGIN_OK_2),
+            FakeResponse(METERS_FIRMWARE),
+        )
+        client = make_client(session)
+        await client.async_get_data()
+        self.assertTrue(client._login_is_recent())
+        await client.async_get_data()
+        self.assertEqual(session.methods[2:], ["GET medidores/", "POST login/", "GET medidores/"])
+
+    async def test_s010_right_after_login_does_not_loop(self) -> None:
+        session = FakeSession(FakeResponse(LOGIN_OK), FakeResponse(REAL_S010))
+        client = make_client(session)
+        with self.assertRaises(api.PowerViewResponseError):
+            await client.async_get_data()
+        self.assertEqual(session.methods, ["POST login/", "GET medidores/"])
+        self.assertIsNone(client.session_info)
+
+    async def test_no_answer_keeps_the_session_and_sends_no_login(self) -> None:
+        errors = [
+            make_error(aiohttp.ClientConnectorError),
+            TimeoutError(),
+            make_error(aiohttp.ServerFingerprintMismatch),
+        ]
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                session = FakeSession(error, FakeResponse(METERS_FIRMWARE))
+                client = make_client(session, fingerprint=FINGERPRINT)
+                client.session_info = api.SessionInfo(token="velho")
+                with self.assertRaises(api.PowerViewConnectionError):
+                    await client.async_get_data()
+                self.assertEqual(session.methods, ["GET medidores/"])
+                self.assertEqual(client.session_info.token, "velho")
+                # volta sozinho na leitura seguinte, com a mesma sessão
+                await client.async_get_data()
+                self.assertEqual(session.methods, ["GET medidores/", "GET medidores/"])
+
     async def test_rejection_right_after_login_does_not_loop(self) -> None:
         session = FakeSession(FakeResponse(LOGIN_OK), FakeResponse(REAL_S003))
         client = make_client(session)
@@ -471,6 +590,89 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
                 await make_client(session).async_get_data()
             self.assertNotIn(PASSWORD, str(caught.exception))
             self.assertNotIn("192.0.2.10", str(caught.exception))
+
+
+class CommandTest(unittest.IsolatedAsyncioTestCase):
+    OK = b'{\n"responseStatus":"S001"\n}'
+
+    async def test_command_is_one_post_without_trailing_slash(self) -> None:
+        session = FakeSession(FakeResponse(LOGIN_OK), FakeResponse(self.OK))
+        client = make_client(session)
+        await client.async_send_command(api.COMMAND_BEEP)
+        self.assertEqual(session.methods, ["POST login/", "POST disparo"])
+        _method, url, kwargs = session.calls[1]
+        self.assertTrue(url.endswith("/sms/mobile/disparo"))
+        self.assertEqual(kwargs["params"], {"tipoEvento": "5"})
+        self.assertEqual(kwargs["headers"], {"token": "tok-1"})
+
+    async def test_shutdown_and_unknown_commands_are_refused_before_any_request(self) -> None:
+        session = FakeSession()
+        client = make_client(session)
+        for event in ("6", "7", "8", "2", "0", "", "9", 5):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                await client.async_send_command(event)
+        self.assertEqual(session.calls, [])
+
+    async def test_expired_session_relogs_once_and_resends(self) -> None:
+        session = FakeSession(
+            FakeResponse(LOGIN_OK),
+            FakeResponse(METERS_FIRMWARE),
+            FakeResponse(REAL_S003),
+            FakeResponse(LOGIN_OK_2),
+            FakeResponse(self.OK),
+        )
+        client = make_client(session)
+        await client.async_get_data()
+        await client.async_send_command(api.COMMAND_CANCEL_TEST)
+        self.assertEqual(
+            session.methods,
+            ["POST login/", "GET medidores/", "POST disparo", "POST login/", "POST disparo"],
+        )
+        self.assertEqual(session.calls[4][2]["headers"], {"token": "tok-2"})
+
+    async def test_token_expired_after_24h_relogs_once_and_resends(self) -> None:
+        session = FakeSession(
+            FakeResponse(REAL_S010), FakeResponse(LOGIN_OK_2), FakeResponse(self.OK)
+        )
+        client = make_client(session)
+        client.session_info = api.SessionInfo(token="velho")
+        await client.async_send_command(api.COMMAND_BEEP)
+        self.assertEqual(session.methods, ["POST disparo", "POST login/", "POST disparo"])
+        self.assertEqual(session.calls[2][2]["headers"], {"token": "tok-2"})
+
+    async def test_connection_error_is_never_retried(self) -> None:
+        for error in (make_error(aiohttp.ClientConnectorError), TimeoutError()):
+            with self.subTest(error=type(error).__name__):
+                session = FakeSession(FakeResponse(LOGIN_OK), error)
+                client = make_client(session)
+                with self.assertRaises(api.PowerViewConnectionError):
+                    await client.async_send_command(api.COMMAND_TEST_10_SECONDS)
+                self.assertEqual(session.methods, ["POST login/", "POST disparo"])
+
+    async def test_forbidden_is_a_command_error_not_an_auth_error(self) -> None:
+        session = FakeSession(FakeResponse(LOGIN_OK), FakeResponse(b'{"responseStatus":"S017"}'))
+        client = make_client(session)
+        with self.assertRaises(api.PowerViewCommandError) as raised:
+            await client.async_send_command(api.COMMAND_BEEP)
+        self.assertEqual(raised.exception.status, "S017")
+        self.assertNotIsInstance(raised.exception, api.PowerViewAuthError)
+        self.assertIsNotNone(client.session_info)
+
+    async def test_refused_or_statusless_reply_is_an_error_and_single_request(self) -> None:
+        for body in (b'{"responseStatus":"S005"}', b'{"responseStatus":"S006"}', b"{}"):
+            with self.subTest(body=body):
+                session = FakeSession(FakeResponse(LOGIN_OK), FakeResponse(body))
+                client = make_client(session)
+                with self.assertRaises(api.PowerViewCommandError):
+                    await client.async_send_command(api.COMMAND_TEST_10_SECONDS)
+                self.assertEqual(len(session.calls), 2)
+
+    async def test_refused_login_sends_no_command(self) -> None:
+        session = FakeSession(FakeResponse(REAL_S002_LOGIN))
+        client = make_client(session)
+        with self.assertRaises(api.PowerViewAuthError):
+            await client.async_send_command(api.COMMAND_BEEP)
+        self.assertEqual(session.methods, ["POST login/"])
 
 
 class TlsProbeTest(unittest.IsolatedAsyncioTestCase):
